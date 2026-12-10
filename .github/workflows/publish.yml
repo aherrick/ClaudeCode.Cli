@@ -1,0 +1,61 @@
+# Builds the package on every push and pull request. Pushing a version tag also publishes it to nuget.org:
+#   git tag v0.1.0
+#   git push origin v0.1.0
+# The tag is the version. Publishing uses nuget.org trusted publishing, so there's no API key to keep: nuget.org's policy
+# trusts this repository's publish.yml, so keep this file's name.
+name: Build and publish
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # Lets the publish steps sign in to nuget.org with GitHub's OIDC token.
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # A tag like v1.2.3 is version 1.2.3. Other builds get a CI version, which is never published.
+      - name: Version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=0.0.0-ci.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build
+        run: dotnet build -c Release -p:Version=$VERSION
+
+      - name: Pack
+        run: dotnet pack ClaudeCode.Cli -c Release --no-build -p:Version=$VERSION -o nupkg
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: nupkg
+          path: nupkg
+
+      # Trades GitHub's OIDC token for a short-lived nuget.org API key.
+      - name: Sign in to nuget.org
+        if: startsWith(github.ref, 'refs/tags/v')
+        id: nuget
+        uses: NuGet/login@v1
+        with:
+          user: aherrick
+
+      - name: Publish to nuget.org
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: dotnet nuget push "nupkg/*.nupkg" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
