@@ -6,13 +6,13 @@ namespace ClaudeCode.Cli;
 public sealed class ClaudeOptions
 {
     /// <summary>
-    /// The model: an alias from <see cref="ClaudeModel"/>, which is always the newest of its family, or a full model name such
-    /// as <c>"claude-opus-4-8"</c>. Null uses Claude Code's default.
+    /// The model: an alias such as <see cref="ClaudeModel.Opus"/>, which is always the newest of its family, or a full model
+    /// name such as <c>"claude-opus-4-8"</c>. Null uses Claude Code's default.
     /// </summary>
-    public string? Model { get; set; }
+    public ClaudeModel? Model { get; set; }
 
-    /// <summary>How much Claude thinks: a level from <see cref="ClaudeEffort"/>. Null uses Claude Code's default.</summary>
-    public string? Effort { get; set; }
+    /// <summary>How much Claude thinks, such as <see cref="ClaudeEffort.High"/>. Null uses Claude Code's default.</summary>
+    public ClaudeEffort? Effort { get; set; }
 
     /// <summary>Replaces Claude Code's own system prompt, which is written for coding. Null keeps Claude Code's.</summary>
     public string? SystemPrompt { get; set; }

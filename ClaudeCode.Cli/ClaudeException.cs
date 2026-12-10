@@ -6,4 +6,11 @@ namespace ClaudeCode.Cli;
 /// </summary>
 /// <param name="message">What went wrong, with what Claude Code said.</param>
 /// <param name="innerException">The error behind it, if any.</param>
-public sealed class ClaudeException(string message, Exception? innerException = null) : Exception(message, innerException);
+public sealed class ClaudeException(string message, Exception? innerException = null) : Exception(message, innerException)
+{
+    /// <summary>
+    /// How much of the Claude plan's usage limits is used, if Claude Code said before it failed. When a limit is reached, it
+    /// says when the limit starts over.
+    /// </summary>
+    public ClaudeRateLimits? RateLimits { get; init; }
+}

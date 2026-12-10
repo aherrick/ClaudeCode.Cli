@@ -89,8 +89,9 @@ new ClaudeOptions { Model = "claude-opus-4-8" }
 ```
 
 `ClaudeEffort` sets how much Claude thinks: `Low`, `Medium`, `High`, `XHigh` or `Max`. Leave `Model` or `Effort` null for
-Claude Code's defaults. Both are plain strings, so a model or level newer than this package works too. Claude Code doesn't
-reject an effort level it doesn't know, so a typo goes unnoticed: the constants avoid that.
+Claude Code's defaults. Both work like enums, and a string converts to either, so a model or level newer than this package
+works too. Claude Code doesn't reject an effort level it doesn't know, so a mistyped string goes unnoticed: `ClaudeEffort`'s
+levels avoid that.
 
 ## Usage, cost and limits
 
@@ -102,6 +103,16 @@ Console.WriteLine(result.RateLimits); // 5-hour 75% used, resets 12/10/2026 9:30
 `Usage.CostUsd` is what the query would cost at API prices, as Claude Code counts it. On a plan you don't pay it: queries
 use up the plan's limits instead, and `RateLimits` says how much of each is used (`FiveHour`, `Weekly`). It's null when
 Claude Code doesn't report them, as with an API key.
+
+A query that fails, as when a limit is reached, throws a `ClaudeException` that has `RateLimits` too, so you can tell when
+the limit starts over:
+
+```csharp
+catch (ClaudeException e) when (e.RateLimits?.FiveHour is { Utilization: >= 1 } fiveHour)
+{
+    Console.WriteLine($"Out of plan until {fiveHour.ResetsAt?.ToLocalTime():t}");
+}
+```
 
 ## Options
 

@@ -83,10 +83,16 @@ public sealed class ClaudeClient
         }
         catch (JsonException e)
         {
-            throw new ClaudeException($"Claude's answer doesn't fit {typeof(T).Name}: {e.Message} It said: {result.Text}", e);
+            throw new ClaudeException($"Claude's answer doesn't fit {typeof(T).Name}: {e.Message} It said: {result.Text}", e)
+            {
+                RateLimits = result.RateLimits,
+            };
         }
         return data is null
             ? throw new ClaudeException($"Claude didn't answer in the schema's shape. It said: {result.Text}")
+            {
+                RateLimits = result.RateLimits,
+            }
             : new ClaudeResult<T>(result, data);
     }
 
@@ -143,8 +149,8 @@ public sealed class ClaudeClient
         ];
         foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
-        Add("--model", options.Model);
-        Add("--effort", options.Effort);
+        Add("--model", options.Model?.Value);
+        Add("--effort", options.Effort?.Value);
         Add("--json-schema", schema);
 
         // The system prompt goes in a file, because a long one doesn't fit on the command line.
@@ -261,15 +267,25 @@ public sealed class ClaudeClient
             }
         }
 
+        // Failed or not, the limits say how much of the plan is used, and at a limit, when it starts over.
+        var rateLimits = RateLimits(limits);
         if (result is not { } done)
         {
             throw new ClaudeException(
                 $"Claude Code stopped without an answer (exit code {exitCode}). {errors.Trim()}".TrimEnd()
-            );
+            )
+            {
+                RateLimits = rateLimits,
+            };
         }
         var failed = done.TryGetProperty("is_error", out var isError) && isError.ValueKind == JsonValueKind.True;
         if (failed || GetString(done, "subtype") is { } subtype && subtype != "success")
-            throw new ClaudeException($"Claude Code: {GetString(done, "result") ?? GetString(done, "subtype")}");
+        {
+            throw new ClaudeException($"Claude Code: {GetString(done, "result") ?? GetString(done, "subtype")}")
+            {
+                RateLimits = rateLimits,
+            };
+        }
 
         var usage = done.TryGetProperty("usage", out var tokens) ? tokens : default;
         var cost =
@@ -289,7 +305,7 @@ public sealed class ClaudeClient
                     (int)GetNumber(usage, "output_tokens"),
                     cost
                 ),
-                RateLimits(limits),
+                rateLimits,
                 TimeSpan.FromMilliseconds(GetNumber(done, "duration_ms"))
             ),
             done.TryGetProperty("structured_output", out var structured) && structured.ValueKind != JsonValueKind.Null

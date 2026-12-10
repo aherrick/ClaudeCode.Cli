@@ -8,7 +8,7 @@
 
     <!-- NuGet metadata. The GitHub workflow sets Version from the tag it publishes. -->
     <PackageId>ClaudeCode.Cli</PackageId>
-    <Version>0.1.0</Version>
+    <Version>0.2.0</Version>
     <Authors>aherrick</Authors>
     <Description>Ask Claude from .NET through the Claude Code CLI installed on your machine, with the Claude plan or API key it's signed in to. Text and image prompts, typed JSON answers, token usage, cost and plan limits. No dependencies. Unofficial: not made by or affiliated with Anthropic.</Description>
     <PackageTags>claude;claude-code;anthropic;ai;llm;cli</PackageTags>
