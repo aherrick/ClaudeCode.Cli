@@ -114,6 +114,26 @@ catch (ClaudeException e) when (e.RateLimits?.FiveHour is { Utilization: >= 1 } 
 }
 ```
 
+## Messages to running sessions
+
+Pass a message on to a Claude Code session that's running on this machine, such as a chat in VS Code, by its session id:
+
+```csharp
+await client.SendSessionMessageAsync(sessionId, "Your usage limit has reset. Please continue where you left off.");
+```
+
+The session gets it as a message from another session, and if it's idle, it starts on it right away: that's how a program can
+wake a chat that stopped at a usage limit. A session's id names its transcript in `~/.claude/projects`; Claude Code's hooks
+get it too, and `claude --resume` takes it.
+
+Only a Claude Code session can send one, with its SendMessage tool, so each message runs Claude Code once, on Haiku, with
+SendMessage as its only tool. That takes a few seconds and costs about $0.001 at API prices. It returns once the session has
+the message, and throws a `ClaudeException` when the session isn't running or doesn't get it. Getting a message isn't always
+acting on it: a session can hold one from another session for its user to approve.
+
+It finds the session in Claude Code's list of running ones (`~/.claude/sessions`, or in `CLAUDE_CONFIG_DIR`) and relies on its
+messaging between sessions. Claude Code documents neither, so an update could change them.
+
 ## Options
 
 | Option | Default | Meaning |
@@ -126,14 +146,16 @@ catch (ClaudeException e) when (e.RateLimits?.FiveHour is { Utilization: >= 1 } 
 | `CliPath` | Found for you | The `claude` executable. Without it, it's looked for on the PATH, in `~/.local/bin`, and in Claude Code's VS Code extension |
 
 Every `QueryAsync` takes a `CancellationToken`. When Claude Code reports an error, such as a model you don't have access to,
-`QueryAsync` throws a `ClaudeException` with Claude Code's message.
+`QueryAsync` throws a `ClaudeException` with Claude Code's message. `SendSessionMessageAsync` uses only `Timeout` and
+`CliPath`.
 
 ## How it works
 
 Each query runs `claude -p` once, in a temporary folder, and sends the prompt as JSON on standard input. Claude gets your
 prompt and system prompt and nothing else: no tools, files, settings, `CLAUDE.md`, plugins, MCP servers or slash commands,
 and the conversation isn't saved. Starting Claude Code takes a few seconds, so every query takes at least that long. Queries
-count against the same plan limits as using Claude Code yourself, and several can run at once.
+count against the same plan limits as using Claude Code yourself, and several can run at once. A session message runs it the
+same way, with SendMessage as Claude's only tool.
 
 If `ANTHROPIC_API_KEY` is set, Claude Code uses it instead of your plan, and the API bills you. If Claude Code rejects an
 option, update it with `claude update`.
