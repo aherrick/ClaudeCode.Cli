@@ -2,7 +2,7 @@ namespace ClaudeCode.Cli;
 
 /// <summary>
 /// Claude Code couldn't answer: it isn't installed, it reported an error, it stopped without an answer, or its answer didn't
-/// fit the type it was read into.
+/// fit the type it was read into. Or a session message didn't get through: the session isn't running, or didn't get it.
 /// </summary>
 /// <param name="message">What went wrong, with what Claude Code said.</param>
 /// <param name="innerException">The error behind it, if any.</param>

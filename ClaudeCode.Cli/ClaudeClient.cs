@@ -10,7 +10,8 @@ namespace ClaudeCode.Cli;
 /// Asks Claude through the Claude Code CLI installed on this machine (<c>claude -p</c>), so queries use the Claude plan or API
 /// key that Claude Code is signed in to, and count against the same usage limits. Claude gets the prompt and the system prompt
 /// and nothing else: no tools, files, settings, CLAUDE.md, plugins or MCP servers, and the conversation isn't saved. Each query
-/// runs Claude Code once, and queries can run at the same time.
+/// runs Claude Code once, and queries can run at the same time. <see cref="SendSessionMessageAsync"/> passes a message on to a
+/// Claude Code session that's running on this machine.
 /// </summary>
 public sealed class ClaudeClient
 {
@@ -96,6 +97,61 @@ public sealed class ClaudeClient
             : new ClaudeResult<T>(result, data);
     }
 
+    /// <summary>
+    /// Sends a message to a Claude Code session that's running on this machine, such as a chat in VS Code. The session gets it
+    /// as a message from another session, and if it's idle, it starts on it right away.
+    /// </summary>
+    /// <remarks>
+    /// Only a Claude Code session can send one, with its SendMessage tool, so this runs Claude Code once, on Haiku, with
+    /// SendMessage as its only tool. Of the options, it uses only <see cref="ClaudeOptions.CliPath"/> and
+    /// <see cref="ClaudeOptions.Timeout"/>. It returns once the session has the message, which isn't always once it acts on it:
+    /// a session can hold a message from another session for its user to approve.
+    /// </remarks>
+    /// <param name="sessionId">
+    /// The session's id: the name of its transcript, which Claude Code's hooks get too, and <c>claude --resume</c> takes.
+    /// </param>
+    /// <param name="message">What to tell the session.</param>
+    /// <param name="cancellationToken">Stops Claude Code.</param>
+    /// <exception cref="ClaudeException">The session isn't running, or didn't get the message.</exception>
+    public async Task SendSessionMessageAsync(
+        string sessionId,
+        string message,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(sessionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(message);
+        // Sessions send messages to each other by name.
+        var name =
+            SessionName(sessionId) ?? throw new ClaudeException($"Session {sessionId} isn't running on this machine.");
+
+        var start = Start(tools: "SendMessage");
+        Add(start, "--allowedTools", "SendMessage");
+        Add(start, "--model", ClaudeModel.Haiku.Value);
+        var prompt = $"""
+            Use the SendMessage tool to send exactly this message to the session named "{name}":
+
+            {message}
+
+            Do nothing else. Then reply with exactly SENT, or FAILED and the reason.
+            """;
+        var (output, errors, exitCode) = await RunAsync(
+            start,
+            UserMessage([ClaudeContent.Text(prompt).ToBlock()]),
+            cancellationToken
+        );
+        // Read throws when Claude Code fails, as at a usage limit. Then the tool's own result says whether the session got the
+        // message, whatever Claude answered.
+        var (result, _) = Read(output, errors, exitCode);
+        if (!Delivered(output))
+        {
+            throw new ClaudeException($"The session didn't get the message. Claude said: {result.Text}")
+            {
+                RateLimits = result.RateLimits,
+            };
+        }
+    }
+
     async Task<(ClaudeResult Result, JsonElement? StructuredOutput)> AskAsync(
         IEnumerable<ClaudeContent> content,
         string? schema,
@@ -111,13 +167,38 @@ public sealed class ClaudeClient
         ];
         if (blocks.Length == 0)
             throw new ArgumentException("The prompt is empty.", nameof(content));
-        // Built from JSON nodes, which need no reflection, so it works in Native AOT and file-based apps too.
-        var message = new JsonObject
-        {
-            ["type"] = "user",
-            ["message"] = new JsonObject { ["role"] = "user", ["content"] = new JsonArray(blocks) },
-        }.ToJsonString();
 
+        // Claude answers from the prompt alone.
+        var start = Start(tools: "");
+        Add(start, "--model", options.Model?.Value);
+        Add(start, "--effort", options.Effort?.Value);
+        Add(start, "--json-schema", schema);
+
+        // The system prompt goes in a file, because a long one doesn't fit on the command line.
+        var systemPromptFile = string.IsNullOrEmpty(options.SystemPrompt)
+            ? null
+            : Path.Combine(Folder, $"{Guid.NewGuid():N}.md");
+        try
+        {
+            if (systemPromptFile is not null)
+            {
+                await File.WriteAllTextAsync(systemPromptFile, options.SystemPrompt, cancellationToken);
+                Add(start, "--system-prompt-file", systemPromptFile);
+            }
+            var (output, errors, exitCode) = await RunAsync(start, UserMessage(blocks), cancellationToken);
+            return Read(output, errors, exitCode);
+        }
+        finally
+        {
+            if (systemPromptFile is not null)
+                TryDelete(systemPromptFile);
+        }
+    }
+
+    // Claude Code with only these tools ("" for none), and no customizations or slash commands, in a conversation that isn't
+    // saved. The prompt goes in as a line of JSON, and each step comes out as one.
+    ProcessStartInfo Start(string tools)
+    {
         cli ??= options.CliPath ?? FindCli();
         Directory.CreateDirectory(Folder);
         var start = new ProcessStartInfo(cli)
@@ -131,13 +212,11 @@ public sealed class ClaudeClient
             StandardErrorEncoding = Encoding.UTF8,
             CreateNoWindow = true,
         };
-        // Claude answers from the prompt alone: no tools, customizations or slash commands, and the conversation isn't saved.
-        // The prompt goes in as a line of JSON, and each step comes out as one.
         string[] arguments =
         [
             "-p",
             "--tools",
-            "",
+            tools,
             "--safe-mode",
             "--disable-slash-commands",
             "--no-session-persistence",
@@ -149,38 +228,25 @@ public sealed class ClaudeClient
         ];
         foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
-        Add("--model", options.Model?.Value);
-        Add("--effort", options.Effort?.Value);
-        Add("--json-schema", schema);
-
-        // The system prompt goes in a file, because a long one doesn't fit on the command line.
-        var systemPromptFile = string.IsNullOrEmpty(options.SystemPrompt)
-            ? null
-            : Path.Combine(Folder, $"{Guid.NewGuid():N}.md");
-        try
-        {
-            if (systemPromptFile is not null)
-            {
-                await File.WriteAllTextAsync(systemPromptFile, options.SystemPrompt, cancellationToken);
-                Add("--system-prompt-file", systemPromptFile);
-            }
-            var (output, errors, exitCode) = await RunAsync(start, message, cancellationToken);
-            return Read(output, errors, exitCode);
-        }
-        finally
-        {
-            if (systemPromptFile is not null)
-                TryDelete(systemPromptFile);
-        }
-
-        void Add(string name, string? value)
-        {
-            if (string.IsNullOrWhiteSpace(value))
-                return;
-            start.ArgumentList.Add(name);
-            start.ArgumentList.Add(value);
-        }
+        return start;
     }
+
+    static void Add(ProcessStartInfo start, string name, string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return;
+        start.ArgumentList.Add(name);
+        start.ArgumentList.Add(value);
+    }
+
+    // The prompt, as the line of JSON that Claude Code reads. Built from JSON nodes, which need no reflection, so it works in
+    // Native AOT and file-based apps too.
+    static string UserMessage(JsonNode[] blocks) =>
+        new JsonObject
+        {
+            ["type"] = "user",
+            ["message"] = new JsonObject { ["role"] = "user", ["content"] = new JsonArray(blocks) },
+        }.ToJsonString();
 
     // Runs Claude Code with the message on its standard input, and returns what it printed.
     async Task<(string Output, string Errors, int ExitCode)> RunAsync(
@@ -240,19 +306,8 @@ public sealed class ClaudeClient
         string? model = null;
         JsonElement? limits = null;
         JsonElement? result = null;
-        foreach (var line in output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        foreach (var step in Steps(output))
         {
-            if (!line.StartsWith('{'))
-                continue;
-            JsonElement step;
-            try
-            {
-                step = JsonElement.Parse(line);
-            }
-            catch (JsonException)
-            {
-                continue;
-            }
             switch (GetString(step, "type"))
             {
                 case "system" when GetString(step, "subtype") == "init":
@@ -312,6 +367,66 @@ public sealed class ClaudeClient
                 ? structured
                 : null
         );
+    }
+
+    // Whether the SendMessage tool says the session got the message: its result is {"success":true,...} when it did.
+    static bool Delivered(string output)
+    {
+        foreach (var step in Steps(output))
+        {
+            if (
+                GetString(step, "type") != "user"
+                || !step.TryGetProperty("message", out var message)
+                || message.ValueKind != JsonValueKind.Object
+                || !message.TryGetProperty("content", out var content)
+                || content.ValueKind != JsonValueKind.Array
+            )
+                continue;
+            foreach (var block in content.EnumerateArray())
+            {
+                if (
+                    GetString(block, "type") == "tool_result"
+                    && Parse(ToolResultText(block)) is { ValueKind: JsonValueKind.Object } answer
+                    && answer.TryGetProperty("success", out var success)
+                    && success.ValueKind == JsonValueKind.True
+                )
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    // A tool's result: text, or blocks of text.
+    static string ToolResultText(JsonElement block) =>
+        block.TryGetProperty("content", out var content)
+            ? content.ValueKind switch
+            {
+                JsonValueKind.String => content.GetString() ?? "",
+                JsonValueKind.Array => string.Concat(content.EnumerateArray().Select(part => GetString(part, "text"))),
+                _ => "",
+            }
+            : "";
+
+    // Claude Code prints a line of JSON for each step.
+    static IEnumerable<JsonElement> Steps(string output)
+    {
+        foreach (var line in output.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (line.StartsWith('{') && Parse(line) is { } step)
+                yield return step;
+        }
+    }
+
+    static JsonElement? Parse(string json)
+    {
+        try
+        {
+            return JsonElement.Parse(json);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     static ClaudeRateLimits? RateLimits(JsonElement? info)
@@ -376,6 +491,53 @@ public sealed class ClaudeClient
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // Claude Code still has it open as it stops. It's in the temp folder, which gets cleaned up.
+        }
+    }
+
+    // The name of a session that's running, from Claude Code's list of them: a file for each process in the sessions folder of
+    // its config folder, with the session's id, the process's id and the name that other sessions send messages to.
+    static string? SessionName(string sessionId)
+    {
+        var config = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } folder
+            ? folder
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+        var sessions = Path.Combine(config, "sessions");
+        if (!Directory.Exists(sessions))
+            return null;
+        foreach (var file in Directory.EnumerateFiles(sessions, "*.json"))
+        {
+            string json;
+            try
+            {
+                json = File.ReadAllText(file);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                continue; // Claude Code is writing it, or its session just ended.
+            }
+            if (
+                Parse(json) is { } session
+                && GetString(session, "sessionId") == sessionId
+                && GetString(session, "name") is { Length: > 0 } name
+                && GetNumber(session, "pid") is > 0 and var processId
+                && IsRunning((int)processId)
+            )
+                return name;
+        }
+        return null;
+    }
+
+    // A session's file can outlive its process, as when Claude Code is killed.
+    static bool IsRunning(int processId)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(processId);
+            return !process.HasExited;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception)
+        {
+            return false;
         }
     }
 
