@@ -1,7 +1,7 @@
 using ClaudeCode.Cli;
 
 // Tries the package with the Claude Code on this machine: Haiku at low effort, so it uses little of the plan.
-//   dotnet run                  asks a question, then for a typed answer
+//   dotnet run                  asks a question, showing the answer as it's written, then asks for a typed answer
 //   dotnet run -- photo.jpg     also asks about a photo
 var client = new ClaudeClient(
     new ClaudeOptions
@@ -12,8 +12,8 @@ var client = new ClaudeClient(
     }
 );
 
-var hello = await client.QueryAsync("Hello, Claude! Who are you?");
-Console.WriteLine(hello.Text);
+var hello = await client.QueryAsync("Hello, Claude! Who are you?", Console.Write);
+Console.WriteLine();
 Console.WriteLine($"{hello.Model}: {hello.Usage}, {hello.Duration.TotalSeconds:F1}s");
 Console.WriteLine($"Plan limits: {hello.RateLimits?.ToString() ?? "not reported"}");
 

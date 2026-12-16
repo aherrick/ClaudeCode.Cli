@@ -42,6 +42,17 @@ var result = await client.QueryAsync(
 
 Images can be JPEG, PNG, GIF or WebP, from a file or from bytes: `ClaudeContent.Image(bytes, "image/png")`.
 
+## Answers as they're written
+
+Pass `onText`, and each piece of the answer goes to it as Claude writes it:
+
+```csharp
+var result = await client.QueryAsync("Tell me a short story.", Console.Write);
+```
+
+The pieces come in order, and `result` has the whole answer, with its usage and limits, as usual. Typed answers come only
+whole.
+
 ## Typed answers
 
 Pass a JSON Schema, and Claude answers in its shape, read into your type:
@@ -151,9 +162,10 @@ Every `QueryAsync` takes a `CancellationToken`. When Claude Code reports an erro
 
 ## How it works
 
-Each query runs `claude -p` once, in a temporary folder, and sends the prompt as JSON on standard input. Claude gets your
-prompt and system prompt and nothing else: no tools, files, settings, `CLAUDE.md`, plugins, MCP servers or slash commands,
-and the conversation isn't saved. Starting Claude Code takes a few seconds, so every query takes at least that long. Queries
+Each query runs `claude -p` once, in a temporary folder, and sends the prompt as JSON on standard input. With `onText`, Claude
+Code also prints each piece of the answer as it's written (`--include-partial-messages`). Claude gets your prompt and
+system prompt and nothing else: no tools, files, settings, `CLAUDE.md`, plugins, MCP servers or slash commands, and the
+conversation isn't saved. Starting Claude Code takes a few seconds, so every query takes at least that long. Queries
 count against the same plan limits as using Claude Code yourself, and several can run at once. A session message runs it the
 same way, with SendMessage as Claude's only tool.
 

@@ -37,7 +37,34 @@ public sealed class ClaudeClient
         CancellationToken cancellationToken = default
     )
     {
-        var (result, _) = await AskAsync(content, null, cancellationToken);
+        var (result, _) = await AskAsync(content, null, null, cancellationToken);
+        return result;
+    }
+
+    /// <summary>Asks Claude in text, and passes on the answer as Claude writes it.</summary>
+    /// <param name="prompt">The question.</param>
+    /// <param name="onText">Gets each piece of the answer as Claude writes it, in order.</param>
+    /// <param name="cancellationToken">Stops Claude Code.</param>
+    /// <returns>The result, with the whole answer.</returns>
+    public Task<ClaudeResult> QueryAsync(
+        string prompt,
+        Action<string> onText,
+        CancellationToken cancellationToken = default
+    ) => QueryAsync([ClaudeContent.Text(prompt)], onText, cancellationToken);
+
+    /// <summary>Asks Claude with text and images, and passes on the answer as Claude writes it.</summary>
+    /// <param name="content">The question: text and images.</param>
+    /// <param name="onText">Gets each piece of the answer as Claude writes it, in order.</param>
+    /// <param name="cancellationToken">Stops Claude Code.</param>
+    /// <returns>The result, with the whole answer.</returns>
+    public async Task<ClaudeResult> QueryAsync(
+        IEnumerable<ClaudeContent> content,
+        Action<string> onText,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(onText);
+        var (result, _) = await AskAsync(content, null, onText, cancellationToken);
         return result;
     }
 
@@ -74,7 +101,7 @@ public sealed class ClaudeClient
         {
             throw new ArgumentException($"The schema isn't JSON: {e.Message}", nameof(schema), e);
         }
-        var (result, structuredOutput) = await AskAsync(content, compact, cancellationToken);
+        var (result, structuredOutput) = await AskAsync(content, compact, null, cancellationToken);
         T? data;
         try
         {
@@ -155,6 +182,7 @@ public sealed class ClaudeClient
     async Task<(ClaudeResult Result, JsonElement? StructuredOutput)> AskAsync(
         IEnumerable<ClaudeContent> content,
         string? schema,
+        Action<string>? onText,
         CancellationToken cancellationToken
     )
     {
@@ -173,6 +201,9 @@ public sealed class ClaudeClient
         Add(start, "--model", options.Model?.Value);
         Add(start, "--effort", options.Effort?.Value);
         Add(start, "--json-schema", schema);
+        // Each piece of the answer as it's written, besides the steps.
+        if (onText is not null)
+            start.ArgumentList.Add("--include-partial-messages");
 
         // The system prompt goes in a file, because a long one doesn't fit on the command line.
         var systemPromptFile = string.IsNullOrEmpty(options.SystemPrompt)
@@ -185,7 +216,7 @@ public sealed class ClaudeClient
                 await File.WriteAllTextAsync(systemPromptFile, options.SystemPrompt, cancellationToken);
                 Add(start, "--system-prompt-file", systemPromptFile);
             }
-            var (output, errors, exitCode) = await RunAsync(start, UserMessage(blocks), cancellationToken);
+            var (output, errors, exitCode) = await RunAsync(start, UserMessage(blocks), cancellationToken, onText);
             return Read(output, errors, exitCode);
         }
         finally
@@ -248,11 +279,13 @@ public sealed class ClaudeClient
             ["message"] = new JsonObject { ["role"] = "user", ["content"] = new JsonArray(blocks) },
         }.ToJsonString();
 
-    // Runs Claude Code with the message on its standard input, and returns what it printed.
+    // Runs Claude Code with the message on its standard input, and returns what it printed. With onText, each piece of the
+    // answer goes to it as it's printed.
     async Task<(string Output, string Errors, int ExitCode)> RunAsync(
         ProcessStartInfo start,
         string message,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Action<string>? onText = null
     )
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -272,7 +305,9 @@ public sealed class ClaudeClient
             }
             // Cancelled or timed out while it started: stop it before it gets the prompt.
             stop.Token.ThrowIfCancellationRequested();
-            var reading = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+            var reading = onText is null
+                ? process.StandardOutput.ReadToEndAsync(CancellationToken.None)
+                : ReadAsync(process.StandardOutput, onText, stop.Token);
             var readingErrors = process.StandardError.ReadToEndAsync(CancellationToken.None);
             try
             {
@@ -298,6 +333,33 @@ public sealed class ClaudeClient
                 Kill(process);
         }
     }
+
+    // Reads what Claude Code prints, line by line, and passes on each piece of the answer as it comes. Once the query is cancelled
+    // or times out, it passes on nothing more.
+    static async Task<string> ReadAsync(StreamReader output, Action<string> onText, CancellationToken cancellationToken)
+    {
+        var all = new StringBuilder();
+        while (await output.ReadLineAsync(cancellationToken) is { } line)
+        {
+            all.Append(line).Append('\n');
+            if (!cancellationToken.IsCancellationRequested && TextDelta(line) is { Length: > 0 } text)
+                onText(text);
+        }
+        return all.ToString();
+    }
+
+    // A piece of the answer, which Claude Code prints with --include-partial-messages as
+    // {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"..."}}}.
+    static string? TextDelta(string line) =>
+        line.StartsWith('{')
+        && Parse(line) is { } step
+        && GetString(step, "type") == "stream_event"
+        && step.TryGetProperty("event", out var streamed)
+        && GetString(streamed, "type") == "content_block_delta"
+        && streamed.TryGetProperty("delta", out var delta)
+        && GetString(delta, "type") == "text_delta"
+            ? GetString(delta, "text")
+            : null;
 
     // Claude Code prints a line of JSON for each step. The init step names the model, a rate_limit_event says how much of the
     // plan's usage limits is used, and the result step has the answer.
