@@ -31,4 +31,11 @@ public sealed class ClaudeOptions
     /// Code's extension for VS Code.
     /// </summary>
     public string? CliPath { get; set; }
+
+    /// <summary>
+    /// Claude Code's config folder, which holds its sign-in, to use another account than the usual one. Sign in to it once,
+    /// with <c>CLAUDE_CONFIG_DIR</c> set to it: <c>claude auth login</c>. Null uses <c>CLAUDE_CONFIG_DIR</c>, or else
+    /// <c>~/.claude</c>.
+    /// </summary>
+    public string? ConfigDirectory { get; set; }
 }

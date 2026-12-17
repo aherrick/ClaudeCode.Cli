@@ -142,7 +142,7 @@ SendMessage as its only tool. That takes a few seconds and costs about $0.001 at
 the message, and throws a `ClaudeException` when the session isn't running or doesn't get it. Getting a message isn't always
 acting on it: a session can hold one from another session for its user to approve.
 
-It finds the session in Claude Code's list of running ones (`~/.claude/sessions`, or in `CLAUDE_CONFIG_DIR`) and relies on its
+It finds the session in Claude Code's list of running ones (`~/.claude/sessions`, or in `ConfigDirectory` or `CLAUDE_CONFIG_DIR`) and relies on its
 messaging between sessions. Claude Code documents neither, so an update could change them.
 
 ## Options
@@ -155,10 +155,11 @@ messaging between sessions. Claude Code documents neither, so an update could ch
 | `JsonSerializerOptions` | Web defaults | How typed answers are read |
 | `Timeout` | 10 minutes | Throws `TimeoutException` after this |
 | `CliPath` | Found for you | The `claude` executable. Without it, it's looked for on the PATH, in `~/.local/bin`, and in Claude Code's VS Code extension |
+| `ConfigDirectory` | `CLAUDE_CONFIG_DIR`, or `~/.claude` | Claude Code's config folder, which holds its sign-in. Another folder is another account: sign in to it once, with `CLAUDE_CONFIG_DIR` set to it, using `claude auth login` |
 
 Every `QueryAsync` takes a `CancellationToken`. When Claude Code reports an error, such as a model you don't have access to,
-`QueryAsync` throws a `ClaudeException` with Claude Code's message. `SendSessionMessageAsync` uses only `Timeout` and
-`CliPath`.
+`QueryAsync` throws a `ClaudeException` with Claude Code's message. `SendSessionMessageAsync` uses only `Timeout`, `CliPath`
+and `ConfigDirectory`.
 
 ## How it works
 

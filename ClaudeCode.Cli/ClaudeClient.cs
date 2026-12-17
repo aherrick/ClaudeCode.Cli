@@ -259,6 +259,9 @@ public sealed class ClaudeClient
         ];
         foreach (var argument in arguments)
             start.ArgumentList.Add(argument);
+        // Another config folder holds another account's sign-in.
+        if (!string.IsNullOrWhiteSpace(options.ConfigDirectory))
+            start.Environment["CLAUDE_CONFIG_DIR"] = options.ConfigDirectory;
         return start;
     }
 
@@ -558,10 +561,11 @@ public sealed class ClaudeClient
 
     // The name of a session that's running, from Claude Code's list of them: a file for each process in the sessions folder of
     // its config folder, with the session's id, the process's id and the name that other sessions send messages to.
-    static string? SessionName(string sessionId)
+    string? SessionName(string sessionId)
     {
-        var config = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } folder
-            ? folder
+        var config =
+            !string.IsNullOrWhiteSpace(options.ConfigDirectory) ? options.ConfigDirectory
+            : Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } folder ? folder
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
         var sessions = Path.Combine(config, "sessions");
         if (!Directory.Exists(sessions))
